@@ -1,0 +1,652 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Audio Editor Pro - Potong & Perhalus Musik</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/lamejs/1.2.1/lame.min.js"></script>
+<link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <style>
+        body { font-family: 'Inter', sans-serif; background-color: #111827; color: #f9fafb; }
+        input[type=range] {
+            -webkit-appearance: none;
+            width: 100%;
+            background: transparent;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 20px;
+            width: 20px;
+            border-radius: 50%;
+            background: #3b82f6;
+            cursor: pointer;
+            margin-top: -8px;
+            box-shadow: 0 0 4px rgba(0,0,0,0.5);
+        }
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%;
+            height: 4px;
+            cursor: pointer;
+            background: #4b5563;
+            border-radius: 2px;
+        }
+        .canvas-container { position: relative; width: 100%; height: 160px; background: #1f2937; border-radius: 0.5rem; overflow: hidden; cursor: pointer; }
+        canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
+        #selection-overlay { position: absolute; top: 0; height: 100%; background: rgba(59, 130, 246, 0.3); border-left: 2px solid #3b82f6; border-right: 2px solid #3b82f6; pointer-events: none; }
+        #playhead { position: absolute; top: 0; bottom: 0; width: 2px; background: #ef4444; pointer-events: none; z-index: 10; display: none; box-shadow: 0 0 5px rgba(239, 68, 68, 0.8); }
+    </style>
+</head>
+<body class="min-h-screen p-4 md:p-8 flex flex-col items-center justify-center">
+
+    <div class="max-w-3xl w-full bg-gray-800 rounded-xl shadow-2xl p-6 md:p-8">
+        
+        <div class="text-center mb-8">
+            <h1 class="text-3xl font-bold text-white mb-2"><i class="fas fa-music text-blue-500 mr-2"></i>Audio Editor Pro</h1>
+            <p class="text-gray-400">Potong dan perhalus suara musik langsung dari browser Anda.</p>
+        </div>
+
+        <!-- System Messages -->
+        <div id="status-msg" class="hidden mb-6 p-4 rounded-lg bg-blue-900 text-blue-200 text-sm text-center"></div>
+
+        <!-- 1. Upload Section -->
+        <div class="mb-8 p-6 border-2 border-dashed border-gray-600 rounded-xl text-center hover:border-blue-500 transition-colors relative">
+            <input type="file" id="audio-upload" accept="audio/*" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer">
+            <i class="fas fa-cloud-upload-alt text-4xl text-gray-400 mb-3"></i>
+            <h3 class="text-lg font-medium text-white mb-1">Pilih File Musik</h3>
+            <p class="text-gray-400 text-sm">MP3, WAV, OGG didukung</p>
+            <p id="file-name" class="mt-3 text-blue-400 font-medium text-sm hidden"></p>
+        </div>
+
+        <!-- 2. Editor Section (Hidden until audio is loaded) -->
+        <div id="editor-section" class="hidden space-y-6">
+            
+            <!-- Waveform Canvas -->
+            <div>
+                <p class="text-sm text-gray-400 mb-2 flex justify-between">
+                    <span>Gelombang Suara (Klik untuk memilih waktu)</span>
+                    <span id="time-display">00:00 / 00:00</span>
+                </p>
+                <div class="canvas-container relative" id="waveform-container">
+                    <canvas id="waveform-canvas"></canvas>
+                    <div id="selection-overlay"></div>
+                    <div id="playhead"></div>
+                </div>
+            </div>
+
+            <!-- Controls (Play/Pause) -->
+            <div class="flex justify-center space-x-4">
+                <button id="btn-play" class="w-12 h-12 rounded-full bg-blue-600 hover:bg-blue-500 text-white flex items-center justify-center transition shadow-lg focus:outline-none">
+                    <i class="fas fa-play ml-1"></i>
+                </button>
+                <button id="btn-pause" class="w-12 h-12 rounded-full bg-gray-600 hover:bg-gray-500 text-white flex items-center justify-center transition shadow-lg focus:outline-none hidden">
+                    <i class="fas fa-pause"></i>
+                </button>
+                <button id="btn-stop" class="w-12 h-12 rounded-full bg-gray-600 hover:bg-gray-500 text-white flex items-center justify-center transition shadow-lg focus:outline-none">
+                    <i class="fas fa-stop"></i>
+                </button>
+            </div>
+
+            <!-- Trimming Controls -->
+            <div class="bg-gray-900 p-5 rounded-lg space-y-4">
+                <h3 class="text-white font-medium mb-3"><i class="fas fa-cut mr-2"></i>Pilih Area Potongan</h3>
+                
+                <div class="flex items-center space-x-4">
+                    <span class="text-sm text-gray-400 w-12">Mulai</span>
+                    <input type="range" id="slider-start" min="0" max="100" value="0" step="0.1">
+                    <span id="start-time-lbl" class="text-sm font-mono text-blue-400 w-16 text-right">0.0s</span>
+                </div>
+                
+                <div class="flex items-center space-x-4">
+                    <span class="text-sm text-gray-400 w-12">Selesai</span>
+                    <input type="range" id="slider-end" min="0" max="100" value="100" step="0.1">
+                    <span id="end-time-lbl" class="text-sm font-mono text-blue-400 w-16 text-right">0.0s</span>
+                </div>
+
+                <div class="pt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <button id="btn-trim" class="bg-blue-600 hover:bg-blue-700 text-white py-2 px-4 rounded-lg font-medium transition flex items-center justify-center">
+                        <i class="fas fa-crop-alt mr-2"></i> Potong Area Terpilih
+                    </button>
+                    <button id="btn-fade" class="bg-purple-600 hover:bg-purple-700 text-white py-2 px-4 rounded-lg font-medium transition flex items-center justify-center">
+                        <i class="fas fa-water mr-2"></i> Perhalus (Fade In/Out)
+                    </button>
+                </div>
+            </div>
+
+            <!-- Export Section -->
+        <div class="pt-4 border-t border-gray-700 text-center">
+            <div class="flex flex-col sm:flex-row items-center justify-center space-y-3 sm:space-y-0 sm:space-x-4">
+                <select id="export-format" class="bg-gray-900 text-white border border-gray-600 rounded-lg py-3 px-4 focus:outline-none focus:border-blue-500 transition shadow-lg cursor-pointer">
+                    <option value="mp3">Format MP3 (Ukuran Kecil)</option>
+                    <option value="wav">Format WAV (Kualitas Tinggi)</option>
+                </select>
+                <button id="btn-download" class="w-full sm:w-auto bg-green-600 hover:bg-green-700 text-white py-3 px-8 rounded-xl font-bold text-lg transition flex items-center justify-center shadow-lg">
+                    <i class="fas fa-download mr-3"></i> Unduh Musik
+                </button>
+            </div>
+        </div>
+
+    </div>
+</div>
+
+    <!-- Footer Ditambahkan di Sini -->
+    <footer class="mt-8 text-center text-gray-500 text-sm drop-shadow-md">
+        Created by <span class="font-semibold text-blue-400">Ari Suryanto</span>
+    </footer>
+
+    <script>
+        // DOM Elements
+        const audioUpload = document.getElementById('audio-upload');
+        const fileNameDisplay = document.getElementById('file-name');
+        const editorSection = document.getElementById('editor-section');
+        const canvas = document.getElementById('waveform-canvas');
+        const waveformContainer = document.getElementById('waveform-container');
+        const ctx = canvas.getContext('2d');
+        const selectionOverlay = document.getElementById('selection-overlay');
+        const playhead = document.getElementById('playhead');
+        
+        const sliderStart = document.getElementById('slider-start');
+        const sliderEnd = document.getElementById('slider-end');
+        const startLbl = document.getElementById('start-time-lbl');
+        const endLbl = document.getElementById('end-time-lbl');
+        const timeDisplay = document.getElementById('time-display');
+        const statusMsg = document.getElementById('status-msg');
+
+        const btnPlay = document.getElementById('btn-play');
+        const btnPause = document.getElementById('btn-pause');
+        const btnStop = document.getElementById('btn-stop');
+        const btnTrim = document.getElementById('btn-trim');
+    const btnFade = document.getElementById('btn-fade');
+    const btnDownload = document.getElementById('btn-download');
+    const exportFormat = document.getElementById('export-format');
+
+    // Audio Variables
+        let audioContext = null;
+        let originalBuffer = null;
+        let currentBuffer = null;
+        let sourceNode = null;
+        let isPlaying = false;
+        let startTime = 0; // Kapan audio mulai dimainkan dalam audioContext time
+        let pausedAt = 0;  // Titik playhead saat ini (dalam detik)
+        let animationFrame = null;
+
+        // Utility: Show message
+        function showMessage(msg, isError = false) {
+            statusMsg.textContent = msg;
+            statusMsg.className = `mb-6 p-3 rounded-lg text-sm text-center block ${isError ? 'bg-red-900 text-red-200' : 'bg-blue-900 text-blue-200'}`;
+            setTimeout(() => { statusMsg.classList.add('hidden'); }, 3000);
+        }
+
+        // Utility: Format Time
+        function formatTime(seconds) {
+            const m = Math.floor(seconds / 60);
+            const s = Math.floor(seconds % 60);
+            return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+        }
+
+        // Resize Canvas correctly
+        function resizeCanvas() {
+            canvas.width = canvas.parentElement.clientWidth;
+            canvas.height = canvas.parentElement.clientHeight;
+            if(currentBuffer) drawWaveform(currentBuffer);
+        }
+        window.addEventListener('resize', resizeCanvas);
+
+        // 1. Load File
+        audioUpload.addEventListener('change', async (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            fileNameDisplay.textContent = file.name;
+            fileNameDisplay.classList.remove('hidden');
+            showMessage("Memuat dan memproses audio...");
+            editorSection.classList.remove('hidden');
+
+            // Init Audio Context
+            if (!audioContext) {
+                audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            }
+            stopPlayback();
+
+            const reader = new FileReader();
+            reader.onload = async (ev) => {
+                const arrayBuffer = ev.target.result;
+                try {
+                    originalBuffer = await audioContext.decodeAudioData(arrayBuffer);
+                    currentBuffer = originalBuffer;
+                    
+                    // Reset UI
+                    resizeCanvas();
+                    initSliders();
+                    updateSelectionOverlay();
+                    updatePlayheadUI(0);
+                    showMessage("Audio berhasil dimuat!");
+                } catch (err) {
+                    showMessage("Gagal membaca file audio. File mungkin rusak atau tidak didukung.", true);
+                }
+            };
+            reader.readAsArrayBuffer(file);
+        });
+
+        // 2. Draw Waveform
+        function drawWaveform(buffer) {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            const channelData = buffer.getChannelData(0); // Use left channel for display
+            const step = Math.ceil(channelData.length / canvas.width);
+            const amp = canvas.height / 2;
+            
+            ctx.fillStyle = '#4b5563'; // waveform color
+            ctx.beginPath();
+            
+            for (let i = 0; i < canvas.width; i++) {
+                let min = 1.0;
+                let max = -1.0;
+                for (let j = 0; j < step; j++) {
+                    const dataIndex = (i * step) + j;
+                    if(dataIndex < channelData.length) {
+                        const datum = channelData[dataIndex];
+                        if (datum < min) min = datum;
+                        if (datum > max) max = datum;
+                    }
+                }
+                const y1 = (1 + min) * amp;
+                const y2 = Math.max(1, (max - min) * amp); // ensure at least 1px height
+                ctx.fillRect(i, y1, 1, y2);
+            }
+        }
+
+        // 3. UI Interactions (Sliders & Clicks)
+        function initSliders() {
+            sliderStart.max = currentBuffer.duration;
+            sliderEnd.max = currentBuffer.duration;
+            sliderStart.value = 0;
+            sliderEnd.value = currentBuffer.duration;
+            updateSliderLabels();
+            pausedAt = 0;
+        }
+
+        function updateSliderLabels() {
+            let sVal = parseFloat(sliderStart.value);
+            let eVal = parseFloat(sliderEnd.value);
+
+            // Cegah agar slider Mulai tidak melebihi Selesai
+            if (sVal >= eVal) {
+                sliderStart.value = eVal - 0.1;
+                sVal = parseFloat(sliderStart.value);
+            }
+            if (eVal <= sVal) {
+                sliderEnd.value = sVal + 0.1;
+                eVal = parseFloat(sliderEnd.value);
+            }
+
+            startLbl.textContent = sVal.toFixed(1) + 's';
+            endLbl.textContent = eVal.toFixed(1) + 's';
+            updateSelectionOverlay();
+        }
+
+        sliderStart.addEventListener('input', () => {
+            updateSliderLabels();
+            // Saat slider ditarik, langsung pindahkan playhead ke batas mulai
+            seekTo(parseFloat(sliderStart.value));
+        });
+
+        sliderEnd.addEventListener('input', () => {
+            updateSliderLabels();
+            // Jika batas akhir ditarik lebih mundur dari playhead, sesuaikan
+            if (pausedAt > parseFloat(sliderEnd.value)) {
+                seekTo(parseFloat(sliderEnd.value));
+            }
+        });
+
+        function updateSelectionOverlay() {
+            if(!currentBuffer) return;
+            const duration = currentBuffer.duration;
+            const startPct = (parseFloat(sliderStart.value) / duration) * 100;
+            const endPct = (parseFloat(sliderEnd.value) / duration) * 100;
+            const widthPct = endPct - startPct;
+
+            selectionOverlay.style.left = `${startPct}%`;
+            selectionOverlay.style.width = `${widthPct}%`;
+        }
+
+        // Klik & Geser pada Waveform untuk berpindah waktu
+        waveformContainer.addEventListener('mousedown', (e) => {
+            if (!currentBuffer) return;
+            const rect = waveformContainer.getBoundingClientRect();
+            
+            const handleSeek = (evt) => {
+                const x = evt.clientX - rect.left;
+                const pct = Math.max(0, Math.min(1, x / rect.width));
+                seekTo(pct * currentBuffer.duration);
+            };
+
+            handleSeek(e); // Trigger awal
+
+            const onMouseMove = (moveEvent) => handleSeek(moveEvent);
+            const onMouseUp = () => {
+                document.removeEventListener('mousemove', onMouseMove);
+                document.removeEventListener('mouseup', onMouseUp);
+            };
+            document.addEventListener('mousemove', onMouseMove);
+            document.addEventListener('mouseup', onMouseUp);
+        });
+
+        // 4. Playback Logic
+        function stopAudioSource() {
+            if (sourceNode) {
+                sourceNode.onended = null;
+                sourceNode.stop();
+                sourceNode.disconnect();
+                sourceNode = null;
+            }
+            cancelAnimationFrame(animationFrame);
+        }
+
+        function updateButtons() {
+            if (isPlaying) {
+                btnPlay.classList.add('hidden');
+                btnPause.classList.remove('hidden');
+            } else {
+                btnPause.classList.add('hidden');
+                btnPlay.classList.remove('hidden');
+            }
+        }
+
+        function updatePlayheadUI(time) {
+            if (!currentBuffer) return;
+            const pct = (time / currentBuffer.duration) * 100;
+            playhead.style.display = 'block';
+            playhead.style.left = `${pct}%`;
+            timeDisplay.textContent = `${formatTime(time)} / ${formatTime(currentBuffer.duration)}`;
+        }
+
+        function seekTo(time) {
+            if (!currentBuffer) return;
+            time = Math.max(0, Math.min(time, currentBuffer.duration));
+            pausedAt = time;
+            updatePlayheadUI(time);
+
+            if (isPlaying) {
+                playAudio(time); // Restart langsung dari posisi baru
+            }
+        }
+
+        function playAudio(startOffset) {
+            if (!currentBuffer || !audioContext) return;
+            
+            stopAudioSource(); // Berhentikan yang lama tanpa me-reset UI
+
+            sourceNode = audioContext.createBufferSource();
+            sourceNode.buffer = currentBuffer;
+            sourceNode.connect(audioContext.destination);
+
+            sourceNode.onended = () => {
+                if (isPlaying) {
+                    isPlaying = false;
+                    pausedAt = parseFloat(sliderStart.value); // Otomatis kembali ke batas awal seleksi
+                    updateButtons();
+                    updatePlayheadUI(pausedAt);
+                }
+            };
+
+            startTime = audioContext.currentTime - startOffset;
+            sourceNode.start(0, startOffset);
+            
+            isPlaying = true;
+            updateButtons();
+            updatePlayhead();
+        }
+
+        function pauseAudio() {
+            if (sourceNode && isPlaying) {
+                pausedAt = audioContext.currentTime - startTime;
+                stopAudioSource();
+                isPlaying = false;
+                updateButtons();
+            }
+        }
+
+        function stopPlayback() {
+            stopAudioSource();
+            isPlaying = false;
+            // Jika distop, kembali ke batas awal pemotongan
+            pausedAt = currentBuffer ? parseFloat(sliderStart.value) : 0; 
+            updateButtons();
+            updatePlayheadUI(pausedAt);
+        }
+
+        function updatePlayhead() {
+            if (!isPlaying || !currentBuffer) return;
+            
+            const currentTime = audioContext.currentTime - startTime;
+            const endTime = parseFloat(sliderEnd.value);
+
+            // Berhenti otomatis jika mencapai akhir seleksi pemotongan
+            if (currentTime >= endTime) {
+                stopAudioSource();
+                isPlaying = false;
+                pausedAt = parseFloat(sliderStart.value); // Looping kembali ke posisi awal
+                updateButtons();
+                updatePlayheadUI(pausedAt);
+                return;
+            }
+
+            updatePlayheadUI(currentTime);
+            animationFrame = requestAnimationFrame(updatePlayhead);
+        }
+
+        btnPlay.addEventListener('click', () => {
+            if(audioContext && audioContext.state === 'suspended') audioContext.resume();
+            
+            // Jika posisi playhead berada di ujung batas akhir, kembalikan ke awal
+            const endSec = parseFloat(sliderEnd.value);
+            if (pausedAt >= endSec) {
+                pausedAt = parseFloat(sliderStart.value);
+            }
+            
+            playAudio(pausedAt);
+        });
+        
+        btnPause.addEventListener('click', pauseAudio);
+        btnStop.addEventListener('click', stopPlayback);
+
+        // 5. Trim Action
+        btnTrim.addEventListener('click', () => {
+            if (!currentBuffer) return;
+            
+            const startSec = parseFloat(sliderStart.value);
+            const endSec = parseFloat(sliderEnd.value);
+            if (startSec >= endSec) return showMessage("Rentang waktu tidak valid", true);
+
+            const sampleRate = currentBuffer.sampleRate;
+            const channels = currentBuffer.numberOfChannels;
+            
+            const startOffset = Math.floor(startSec * sampleRate);
+            const endOffset = Math.floor(endSec * sampleRate);
+            const frameCount = endOffset - startOffset;
+
+            const newBuffer = audioContext.createBuffer(channels, frameCount, sampleRate);
+            for (let c = 0; c < channels; c++) {
+                const newData = newBuffer.getChannelData(c);
+                const oldData = currentBuffer.getChannelData(c);
+                for (let i = 0; i < frameCount; i++) {
+                    newData[i] = oldData[startOffset + i];
+                }
+            }
+
+            currentBuffer = newBuffer;
+            drawWaveform(currentBuffer);
+            initSliders();
+            stopPlayback(); // Reset status playback
+            showMessage("Audio berhasil dipotong!");
+        });
+
+        // 6. Smooth (Fade In/Out) Action
+        btnFade.addEventListener('click', () => {
+            if (!currentBuffer) return;
+            stopPlayback();
+
+            const duration = currentBuffer.duration;
+            if (duration < 4) {
+                return showMessage("Audio terlalu pendek untuk efek perhalus. Minimal 4 detik.", true);
+            }
+
+            const sampleRate = currentBuffer.sampleRate;
+            const channels = currentBuffer.numberOfChannels;
+            const fadeTimeSec = 2.0; // 2 seconds fade
+            const fadeSamples = Math.floor(fadeTimeSec * sampleRate);
+            const length = currentBuffer.length;
+
+            for (let c = 0; c < channels; c++) {
+                const data = currentBuffer.getChannelData(c);
+                // Fade In
+                for (let i = 0; i < fadeSamples; i++) {
+                    data[i] = data[i] * (i / fadeSamples);
+                }
+                // Fade Out
+                for (let i = length - fadeSamples; i < length; i++) {
+                    const factor = (length - i) / fadeSamples;
+                    data[i] = data[i] * factor;
+                }
+            }
+
+            drawWaveform(currentBuffer); // Redraw to potentially show amplitude drop at ends
+        showMessage("Efek Fade In dan Fade Out (2 detik) berhasil diterapkan!");
+    });
+
+    // 7. Export/Download Logic (WAV & MP3)
+    function bufferToWave(abuffer, len) {
+        let numOfChan = abuffer.numberOfChannels,
+            length = len * numOfChan * 2 + 44,
+            buffer = new ArrayBuffer(length),
+            view = new DataView(buffer),
+            channels = [], i, sample,
+            offset = 0,
+            pos = 0;
+
+        // write WAVE header
+        setUint32(0x46464952); // "RIFF"
+        setUint32(length - 8); // file length - 8
+        setUint32(0x45564157); // "WAVE"
+        setUint32(0x20746d66); // "fmt " chunk
+        setUint32(16);         // length = 16
+        setUint16(1);          // PCM (uncompressed)
+        setUint16(numOfChan);
+        setUint32(abuffer.sampleRate);
+        setUint32(abuffer.sampleRate * 2 * numOfChan); // avg. bytes/sec
+        setUint16(numOfChan * 2);                      // block-align
+        setUint16(16);                                 // 16-bit
+        setUint32(0x61746164);                         // "data" - chunk
+        setUint32(length - pos - 4);                   // chunk length
+
+        // write interleaved data
+        for(i = 0; i < abuffer.numberOfChannels; i++)
+            channels.push(abuffer.getChannelData(i));
+
+        while(pos < length) {
+            for(i = 0; i < numOfChan; i++) {
+                sample = Math.max(-1, Math.min(1, channels[i][offset])); // clamp
+                sample = (0.5 + sample < 0 ? sample * 32768 : sample * 32767)|0; // scale to 16-bit signed
+                view.setInt16(pos, sample, true);          // write 16-bit sample
+                pos += 2;
+            }
+            offset++
+        }
+
+        function setUint16(data) { view.setUint16(pos, data, true); pos += 2; }
+        function setUint32(data) { view.setUint32(pos, data, true); pos += 4; }
+
+        return new Blob([buffer], {type: "audio/wav"});
+    }
+
+    // Fungsi Pembungkus Encoder MP3 (Menggunakan Lame.js)
+    function bufferToMP3(abuffer) {
+        return new Promise((resolve, reject) => {
+            try {
+                const channels = abuffer.numberOfChannels;
+                const sampleRate = abuffer.sampleRate;
+                const kbps = 128; // Kualitas MP3 Standar
+                const mp3encoder = new lamejs.Mp3Encoder(channels, sampleRate, kbps);
+                const mp3Data = [];
+
+                const left = abuffer.getChannelData(0);
+                const right = channels > 1 ? abuffer.getChannelData(1) : left;
+                const sampleBlockSize = 1152;
+
+                for (let i = 0; i < left.length; i += sampleBlockSize) {
+                    const leftChunk = left.subarray(i, i + sampleBlockSize);
+                    const rightChunk = right.subarray(i, i + sampleBlockSize);
+                    
+                    const leftInt16 = new Int16Array(leftChunk.length);
+                    const rightInt16 = new Int16Array(rightChunk.length);
+
+                    // Ubah format data dari Float32 (-1.0 s/d 1.0) menjadi PCM 16-bit
+                    for (let j = 0; j < leftChunk.length; j++) {
+                        leftInt16[j] = leftChunk[j] < 0 ? leftChunk[j] * 32768 : leftChunk[j] * 32767;
+                        if (channels > 1) {
+                            rightInt16[j] = rightChunk[j] < 0 ? rightChunk[j] * 32768 : rightChunk[j] * 32767;
+                        }
+                    }
+
+                    // Lakukan encoding
+                    const mp3buf = channels > 1 
+                        ? mp3encoder.encodeBuffer(leftInt16, rightInt16) 
+                        : mp3encoder.encodeBuffer(leftInt16);
+                        
+                    if (mp3buf.length > 0) mp3Data.push(new Int8Array(mp3buf));
+                }
+
+                // Selesaikan sisa buffer
+                const mp3buf = mp3encoder.flush();
+                if (mp3buf.length > 0) mp3Data.push(new Int8Array(mp3buf));
+
+                resolve(new Blob(mp3Data, { type: 'audio/mp3' }));
+            } catch (e) {
+                reject(e);
+            }
+        });
+    }
+
+    btnDownload.addEventListener('click', async () => {
+        if (!currentBuffer) return;
+        
+        const format = exportFormat.value;
+        showMessage(`Menyiapkan file ${format.toUpperCase()} untuk diunduh. Proses mungkin memakan waktu beberapa saat...`);
+        
+        // Timeout pendek agar browser sempat me-render tulisan "Menyiapkan file..." ke layar
+        setTimeout(async () => {
+            try {
+                let audioBlob;
+                
+                if (format === 'mp3') {
+                    audioBlob = await bufferToMP3(currentBuffer);
+                } else {
+                    audioBlob = bufferToWave(currentBuffer, currentBuffer.length);
+                }
+                
+                // Triger aksi download
+                const url = URL.createObjectURL(audioBlob);
+                const a = document.createElement('a');
+                a.style.display = 'none';
+                a.href = url;
+                a.download = `hasil-edit-audio.${format}`;
+                document.body.appendChild(a);
+                a.click();
+                
+                // Bersihkan sistem memory
+                setTimeout(() => {
+                    document.body.removeChild(a);
+                    URL.revokeObjectURL(url);
+                    showMessage("Unduhan berhasil dimulai!");
+                }, 100);
+                
+            } catch (err) {
+                console.error(err);
+                showMessage("Terjadi kesalahan saat memproses file. Coba format lain.", true);
+            }
+        }, 100);
+    });
+
+</script>
+</body>
+</html>
